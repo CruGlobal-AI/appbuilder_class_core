@@ -19,6 +19,14 @@ jobs:
         id: prepull
         uses: CruGlobal-AI/ab-workflows/.github/actions/prepull-images@main
 
+      # Cross-repo changes: push the same branch name to these repos and this run tests them
+      # together with this PR's core. Repos without that branch use their default branch.
+      - name: Match branches in other repos
+        id: match
+        uses: CruGlobal-AI/ab-workflows/.github/actions/match-branch@main
+        with:
+          repos: ab_platform_web appbuilder_platform_service kitchensink_app
+
       # Checkout each service that uses subrepo AppBuilder then core inside it
       # ab_service_appbuilder,
       - name: Checkout ab_service_appbuilder
@@ -86,12 +94,28 @@ jobs:
         uses: actions/checkout@v7
         with:
           path: ab_service_user_manager/AppBuilder/core
+      # Each service's AppBuilder submodule is appbuilder_platform_service. Move it to the
+      # matching branch if there is one. The core checked out above stays in place.
+      - name: Use matching appbuilder_platform_service branch
+        if: fromJSON(steps.match.outputs.refs).appbuilder_platform_service
+        env:
+          BRANCH: ${{ fromJSON(steps.match.outputs.refs).appbuilder_platform_service }}
+          URL: https://github.com/${{ github.repository_owner }}/appbuilder_platform_service.git
+        run: |
+          set -euo pipefail
+          for svc in ab_service_appbuilder ab_service_custom_reports ab_service_definition_manager \
+                     ab_service_file_processor ab_service_process_manager ab_service_user_manager; do
+            git -C "$svc/AppBuilder" fetch --depth 1 "$URL" "refs/heads/$BRANCH"
+            git -C "$svc/AppBuilder" checkout --quiet FETCH_HEAD
+            echo "$svc/AppBuilder -> $BRANCH ($(git -C "$svc/AppBuilder" rev-parse --short HEAD))"
+          done
       # Checkout ab_platform_web and build new app.js
       - name: Checkout ab_platform_web
         uses: actions/checkout@v7
         with:
           path: ab_platform_web
           repository: ${{ github.repository_owner }}/ab_platform_web
+          ref: ${{ fromJSON(steps.match.outputs.refs).ab_platform_web || '' }}
       - name: Checkout ab_platform_web > core
         uses: actions/checkout@v7
         with:
@@ -139,6 +163,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/kitchensink_app
+          ref: ${{ fromJSON(steps.match.outputs.refs).kitchensink_app || '' }}
           path: AppBuilder/test/e2e/cypress/e2e/kitchensink_app
       # These next steps are to save our ablogs to file
       - run: npm install pm2@latest -g --prefer-offline --no-audit --no-fund
